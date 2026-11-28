@@ -12,6 +12,8 @@ namespace WalterBudget3
             builder.Services.AddRazorComponents()
                 .AddInteractiveServerComponents();
 
+            builder.Services.AddSingleton<WalterBudget3.Services.BudgetStore>();
+
             var app = builder.Build();
 
             // Configure the HTTP request pipeline.

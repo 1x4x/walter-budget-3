@@ -1,7 +1,76 @@
-﻿@page "/"
-
-<PageTitle>Home</PageTitle>
-
-<h1>Hello, world!</h1>
-
-Welcome to your new app.
+@page "/"
+@implements IAsyncDisposable
+@inject WalterBudget3.Services.BudgetStore Store
+@inject IJSRuntime JS
+<PageTitle>Walter Budget — Your Money Your Future</PageTitle>
+<div class="save-dock"><span id="status" role="status" aria-live="polite">@status</span>
+<button id="save" class="save-button" type="button" title="Save budgets" aria-label="Save budgets" disabled="@(budgets is null)" @onclick="Save">+</button></div>
+<main>
+ <div class="toolbar"><button type="button" disabled="@(budgets is null || budgets.Count >= 100)" @onclick="AddBudget">+ Add budget</button></div>
+ @if (budgets is not null) {
+  <span class="month-label">Current month: @month</span>
+  <div class="boards">
+   @foreach(var budget in budgets) { <BudgetCard @key="budget" Budget="budget" Editable="true" OnChanged="Save" OnRemoveBudget="RemoveBudget" /> }
+  </div>
+  <section class="history-panel">
+   <h2>Payment history</h2>
+   <select aria-label="Historical month" value="@selectedMonth" @onchange="e => selectedMonth = e.Value?.ToString()">
+    @if(history.Count==0) { <option value="">No archived months yet</option> }
+    @foreach(var m in history.Keys.OrderByDescending(x=>x)) { <option value="@m">@m</option> }
+   </select>
+   <div class="boards">
+    @if(selectedMonth is not null && history.TryGetValue(selectedMonth,out var older)) {
+     @foreach(var budget in older) { <BudgetCard @key="budget" Budget="budget" Editable="false" /> }
+    }
+   </div>
+  </section>
+ }
+</main>
+@code {
+ private List<Budget>? budgets;
+ private Dictionary<string,List<Budget>> history=[];
+ private string month="",status="Loading…";
+ private string? selectedMonth;
+ private readonly CancellationTokenSource stopping = new();
+ private Task? polling;
+ protected override async Task OnInitializedAsync() => await Load();
+ protected override Task OnAfterRenderAsync(bool firstRender) { if(firstRender) polling=PollMonths(); return Task.CompletedTask; }
+ private async Task Load() {
+  try {
+   var data=await Store.LoadAsync(stopping.Token);
+   month=data.Month; budgets=data.Budgets; history=data.History;
+   if(selectedMonth is null || !history.ContainsKey(selectedMonth)) selectedMonth=history.Keys.OrderByDescending(x=>x).FirstOrDefault();
+   status="";
+  } catch(Exception ex) when(ex is not OperationCanceledException) { status="Could not load: "+ex.Message; }
+ }
+ private async Task Save() {
+  if(budgets is null) return;
+  status="Saving…";
+  try { await Store.SaveAsync(month,budgets,stopping.Token); status="Saved"; }
+  catch(MonthChangedException) { await Load(); status="New month loaded; review your changes"; }
+  catch(Exception ex) when(ex is not OperationCanceledException) { status="Save failed — "+ex.Message; }
+ }
+ private async Task AddBudget() {
+  if(budgets is null || budgets.Count>=100) return;
+  budgets.Add(new Budget {Name=$"Budget {budgets.Count+1}",Items=Enumerable.Range(0,9).Select(_=>new BudgetItem()).ToList()});
+  await Save();
+ }
+ private async Task RemoveBudget(Budget budget) {
+  if(budgets is null || !await JS.InvokeAsync<bool>("confirm",$"Remove {budget.Name} and all its items?")) return;
+  budgets.Remove(budget); await Save();
+ }
+ private async Task PollMonths() {
+  using var timer=new PeriodicTimer(TimeSpan.FromSeconds(30));
+  try {
+   while(await timer.WaitForNextTickAsync(stopping.Token)) {
+    var data=await Store.LoadAsync(stopping.Token);
+    if(data.Month!=month) await InvokeAsync(async () => { await Load(); status="New month loaded"; StateHasChanged(); });
+   }
+  } catch(OperationCanceledException) {} catch(ObjectDisposedException) {}
+ }
+ public async ValueTask DisposeAsync() {
+  await stopping.CancelAsync();
+  if(polling is not null) { try { await polling; } catch(OperationCanceledException) {} }
+  stopping.Dispose();
+ }
+}

@@ -1,0 +1,54 @@
+@inject IJSRuntime JS
+<section class="budget">
+ <div class="heading">
+  <input aria-label="Budget name" maxlength="100" disabled="@(!Editable)" value="@Budget.Name" @oninput="UpdateBudgetName" />
+  @if (Editable) { <button type="button" class="mini remove" title="Remove budget" aria-label="Remove budget" @onclick="() => OnRemoveBudget.InvokeAsync(Budget)">×</button> }
+ </div>
+ @for (var j=0; j<Budget.Items.Count; j++) {
+  var entry = Budget.Items[j];
+  var number = j+1;
+  <div class="item" @key="entry">
+   <span class="num">@number</span>
+   <input aria-label="@($"Item {number}")" placeholder="Item" maxlength="200" disabled="@(!Editable)" value="@entry.Name" @oninput="e => UpdateName(entry,e)" />
+   <input aria-label="@($"Amount for item {number}")" class="amount @Color(entry.Amount)" inputmode="decimal" placeholder="0" disabled="@(!Editable)" value="@AmountText(entry.Amount)" @onchange="e => UpdateAmount(entry,e)" />
+   @if (entry.Amount < 0) {
+    <input type="checkbox" class="paid-check" aria-label="@($"Mark {entry.Name} as paid")" disabled="@(!Editable)" checked="@entry.Paid" @onchange="e => TogglePaid(entry,e)" />
+   } else { <span></span> }
+   @if (Editable) { <button type="button" class="mini remove" title="Remove item" aria-label="@($"Remove item {number}")" @onclick="() => RemoveItem(entry)">×</button> }
+  </div>
+ }
+ @if (Editable) { <button type="button" class="add-item" disabled="@(Budget.Items.Count >= 20)" @onclick="AddItem">+ Add item (@Budget.Items.Count/20)</button> }
+ <div class="summary">
+  <div class="summary-row"><span class="summary-label">Total costs</span><span>@Money(Budget.TotalCosts)</span></div>
+  <div class="summary-row"><span class="summary-title"><span class="summary-label">Total paid</span>
+   @if (Editable) { <button type="button" class="reset-paid" title="Reset paid costs" aria-label="Reset paid costs" @onclick="ResetPaid">R</button> }
+  </span><span>@Money(Budget.TotalPaid)</span></div>
+ </div>
+ <div class="total"><span>Total sum</span><span class="@Color(Budget.TotalSum)">@Money(Budget.TotalSum)</span></div>
+</section>
+@code {
+ [Parameter,EditorRequired] public Budget Budget {get;set;} = default!;
+ [Parameter] public bool Editable {get;set;}
+ [Parameter] public EventCallback OnChanged {get;set;}
+ [Parameter] public EventCallback<Budget> OnRemoveBudget {get;set;}
+ private static readonly CultureInfo Swedish = CultureInfo.GetCultureInfo("sv-SE");
+ private static string Money(decimal x) => x.ToString(x == decimal.Truncate(x) ? "N0" : "N2", Swedish) + " kr";
+ private static string Color(decimal x) => x>0 ? "positive" : x<0 ? "negative" : "";
+ private static string AmountText(decimal x) => x == 0 ? "" : (x > 0 ? "+" : "") + x.ToString("0.##",CultureInfo.InvariantCulture);
+ private async Task UpdateBudgetName(ChangeEventArgs e) { var s=e.Value?.ToString()??"";Budget.Name=s[..Math.Min(100,s.Length)]; await OnChanged.InvokeAsync(); }
+ private async Task UpdateName(BudgetItem item,ChangeEventArgs e) { var s=e.Value?.ToString() ?? ""; item.Name=s[..Math.Min(200,s.Length)]; await OnChanged.InvokeAsync(); }
+ private async Task UpdateAmount(BudgetItem item,ChangeEventArgs e) {
+  var raw=(e.Value?.ToString() ?? "").Trim().Replace(',','.');
+  if (raw=="") raw="0";
+  if (decimal.TryParse(raw,NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var n) && Math.Abs(n)<=1000000000000m) {
+   item.Amount=decimal.Round(n,2); if(item.Amount>=0) item.Paid=false; await OnChanged.InvokeAsync();
+  }
+ }
+ private async Task TogglePaid(BudgetItem item,ChangeEventArgs e) { item.Paid=item.Amount<0 && e.Value is bool b && b; await OnChanged.InvokeAsync(); }
+ private async Task ResetPaid() { foreach(var item in Budget.Items) item.Paid=false; await OnChanged.InvokeAsync(); }
+ private async Task AddItem() { if(Budget.Items.Count>=20) return; Budget.Items.Add(new()); await OnChanged.InvokeAsync(); }
+ private async Task RemoveItem(BudgetItem item) {
+  if((!string.IsNullOrWhiteSpace(item.Name) || item.Amount!=0) && !await JS.InvokeAsync<bool>("confirm",$"Remove {item.Name}?")) return;
+  Budget.Items.Remove(item); await OnChanged.InvokeAsync();
+ }
+}
